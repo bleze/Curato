@@ -12,34 +12,38 @@ namespace Curato.Api;
 /// library right after a big backfill of previously-GPS-less photos doesn't
 /// hang the page for however long a full library's worth of distinct places
 /// takes to resolve one at a time — locations simply appear progressively as
-/// this catches up, same idea as iCloudSyncBackgroundService not blocking a
-/// page load on a slow external call.
+/// this catches up.
+///
+/// Runs only when <see cref="GeocodeWarmupSignal"/> is raised (each library
+/// view), never on a timer: the library database lives on the photo disks,
+/// and touching it while nobody uses Curato would keep them from spinning down.
 /// </summary>
 public sealed class GeocodeWarmupBackgroundService(
-    ServerDatabase serverDatabase, ILogger<GeocodeWarmupBackgroundService> logger) : BackgroundService
+    ServerDatabase serverDatabase, GeocodeWarmupSignal signal,
+    ILogger<GeocodeWarmupBackgroundService> logger) : BackgroundService
 {
-    private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(15);
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                WarmOnce();
+                await signal.WaitAsync(stoppingToken);
             }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
-                logger.LogError(ex, "Geocode warmup pass threw unexpectedly.");
+                return; // shutdown
             }
 
             try
             {
-                await Task.Delay(CheckInterval, stoppingToken);
+                // Off the hosting thread: a pass is synchronous and can take a
+                // while (one Nominatim call per second for new places).
+                await Task.Run(WarmOnce, stoppingToken);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                // Expected on shutdown.
+                logger.LogError(ex, "Geocode warmup pass threw unexpectedly.");
             }
         }
     }

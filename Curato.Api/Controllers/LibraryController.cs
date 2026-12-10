@@ -17,7 +17,8 @@ namespace Curato.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api")]
-public sealed class LibraryController(LibraryOperationGate gate, ServerDatabase serverDatabase) : ControllerBase
+public sealed class LibraryController(
+    LibraryOperationGate gate, ServerDatabase serverDatabase, GeocodeWarmupSignal geocodeWarmup) : ControllerBase
 {
     public sealed record MediaItemDto(
         long Id, string RelativePath, string Kind, DateTime TakenAt, string TakenAtSource,
@@ -91,9 +92,10 @@ public sealed class LibraryController(LibraryOperationGate gate, ServerDatabase 
         // stay fast, not synchronously resolve every distinct place it was
         // ever photographed at, one at a time at Nominatim's 1 req/sec limit,
         // the first time anyone opens it after new GPS data lands. Real
-        // resolution happens out-of-band in GeocodeWarmupBackgroundService;
-        // an unresolved location is simply null here until that catches up,
-        // and the next library view picks up whatever it filled in since.
+        // resolution happens out-of-band in GeocodeWarmupBackgroundService,
+        // which this request wakes at the end; an unresolved location is
+        // simply null here until that catches up, and the next library view
+        // picks up whatever it filled in since.
         // Memoized per ~1km bucket for this one request only to skip
         // redundant SQLite round-trips within a single view that might
         // reference the same place hundreds of times (every photo of a trip).
@@ -222,6 +224,9 @@ public sealed class LibraryController(LibraryOperationGate gate, ServerDatabase 
             .ToList();
 
         var earliestReliableTakenAt = query.GetEarliestReliableTakenAt();
+
+        // Resolve whatever this view couldn't name yet; the next view shows it.
+        geocodeWarmup.Request();
 
         return Ok(new LibraryDto(tripDtos, standaloneEvents, earliestReliableTakenAt));
     }

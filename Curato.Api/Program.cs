@@ -61,7 +61,9 @@ builder.Services.AddHostedService<iCloudSyncBackgroundService>();
 // Resolves place names for GPS coordinates out-of-band from any page load —
 // see GeocodeWarmupBackgroundService's own doc comment for why the library
 // view itself (LibraryController.GetLibrary) only ever reads the cache this
-// fills, never calls Nominatim directly.
+// fills, never calls Nominatim directly. The library view raises the signal;
+// nothing runs on a timer, so an idle Curato leaves the photo disks asleep.
+builder.Services.AddSingleton<GeocodeWarmupSignal>();
 builder.Services.AddHostedService<GeocodeWarmupBackgroundService>();
 
 // Reads X-Forwarded-Proto/X-Forwarded-For from the reverse proxy PLAN.md
